@@ -280,6 +280,19 @@ void RGLServerPluginInstance::CreateLidar(gz::sim::Entity entity,
         }
         gzmsg << "Start publishing PointCloudPacked messages on topic '" << topicName << "'\n";
         pointCloudPublisher = gazeboNode.Advertise<gz::msgs::PointCloudPacked>(topicName);
+
+        // All rays including non-hits, which are placed at the range limits along their ray. Only the compacted
+        // cloud above drops non-hits, so this does not change it.
+        if (!CheckRGL(rgl_node_raytrace_configure_non_hits(rglNodeRaytrace, lidarMinMaxRange.value[0], lidarMinMaxRange.value[1])) ||
+            !CheckRGL(rgl_node_points_transform(&rglNodeToLidarFrameAllRays, &identity)) ||
+            !CheckRGL(rgl_node_points_format(&rglNodeFormatAllRays, resultAllRays.rglFields.data(), resultAllRays.rglFields.size())) ||
+            !CheckRGL(rgl_graph_node_add_child(pointsTail, rglNodeToLidarFrameAllRays)) ||
+            !CheckRGL(rgl_graph_node_add_child(rglNodeToLidarFrameAllRays, rglNodeFormatAllRays))) {
+            gzerr << "Failed to create the all rays output of the RGL lidar. Disabling plugin.\n";
+            return;
+        }
+        resultAllRays.data.resize(resultAllRays.pointSize * lidarPatternSampleSize);
+        allRaysPublisher = gazeboNode.Advertise<gz::msgs::PointCloudPacked>(topicName + allRaysTopicPostfix);
     }
     pointCloudWorldPublisher = gazeboNode.Advertise<gz::msgs::PointCloudPacked>(topicName + worldTopicPostfix);
 
@@ -294,6 +307,9 @@ void RGLServerPluginInstance::UpdateLidarPose(const gz::sim::EntityComponentMana
     rgl_mat3x4f rglWorldToLidar = IgnPose3dToRglMatrix(ignWorldToLidar);
     CheckRGL(rgl_node_rays_transform(&rglNodeLidarPose, &rglLidarToWorld));
     CheckRGL(rgl_node_points_transform(&rglNodeToLidarFrame, &rglWorldToLidar));
+    if (rglNodeToLidarFrameAllRays != nullptr) {
+        CheckRGL(rgl_node_points_transform(&rglNodeToLidarFrameAllRays, &rglWorldToLidar));
+    }
 }
 
 void RGLServerPluginInstance::UpdateAlternatingLidarPattern()
@@ -368,6 +384,15 @@ void RGLServerPluginInstance::RayTrace(std::chrono::steady_clock::duration simTi
         }
         auto msg = CreatePointCloudMsg(simTime, frameId);
         pointCloudPublisher.Publish(msg);
+
+        if (allRaysPublisher.HasConnections()) {
+            if (!FetchAllRaysResult()) {
+                gzerr << "Failed to fetch all rays result data from RGL lidar.\n";
+                return;
+            }
+            auto allRaysMsg = CreateAllRaysMsg(simTime, frameId);
+            allRaysPublisher.Publish(allRaysMsg);
+        }
     }
 
     if (pointCloudWorldPublisher.HasConnections()) {
@@ -400,6 +425,38 @@ bool RGLServerPluginInstance::FetchPointCloudResult(rgl_node_t formatNode)
         return false;
     }
     return true;
+}
+
+bool RGLServerPluginInstance::FetchAllRaysResult()
+{
+    int32_t rglPointSize = -1;
+    if (!CheckRGL(rgl_graph_get_result_size(rglNodeFormatAllRays, RGL_FIELD_DYNAMIC_FORMAT, &resultAllRays.pointCount, &rglPointSize))) {
+        return false;
+    }
+    assert(rglPointSize == resultAllRays.pointSize);
+    resultAllRays.data.resize(resultAllRays.pointCount * resultAllRays.pointSize);
+    if (!CheckRGL(rgl_graph_get_result_data(rglNodeFormatAllRays, RGL_FIELD_DYNAMIC_FORMAT, resultAllRays.data.data()))) {
+        return false;
+    }
+    return true;
+}
+
+gz::msgs::PointCloudPacked RGLServerPluginInstance::CreateAllRaysMsg(std::chrono::steady_clock::duration simTime, const std::string& frame)
+{
+    gz::msgs::PointCloudPacked outMsg;
+    gz::msgs::InitPointCloudPacked(outMsg, frame, false,
+                                         {{"xyz", gz::msgs::PointCloudPacked::Field::FLOAT32},
+                                          {"intensity", gz::msgs::PointCloudPacked::Field::FLOAT32},
+                                          {"is_hit", gz::msgs::PointCloudPacked::Field::INT32}});
+    outMsg.mutable_data()->resize(resultAllRays.pointCount * outMsg.point_step());
+    *outMsg.mutable_header()->mutable_stamp() = gz::msgs::Convert(simTime);
+    outMsg.set_height(1);
+    outMsg.set_width(resultAllRays.pointCount);
+    outMsg.set_row_step(resultAllRays.pointCount * outMsg.point_step());
+
+    gz::msgs::PointCloudPackedIterator<float> xIter(outMsg, "x");
+    memcpy(&(*xIter), resultAllRays.data.data(), resultAllRays.pointCount * resultAllRays.pointSize);
+    return outMsg;
 }
 
 gz::msgs::LaserScan RGLServerPluginInstance::CreateLaserScanMsg(std::chrono::steady_clock::duration simTime, const std::string& frame)
@@ -465,6 +522,7 @@ void RGLServerPluginInstance::DestroyLidar()
         laserScanPublisher = gz::transport::Node::Publisher();
     }
     pointCloudWorldPublisher = gz::transport::Node::Publisher();
+    allRaysPublisher = gz::transport::Node::Publisher();
     isLidarInitialized = false;
 }
 

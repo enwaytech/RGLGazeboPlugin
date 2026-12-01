@@ -75,8 +75,10 @@ private:
 
     bool FetchLaserScanResult();
     bool FetchPointCloudResult(rgl_node_t formatNode);
+    bool FetchAllRaysResult();
 
     gz::msgs::PointCloudPacked CreatePointCloudMsg(std::chrono::steady_clock::duration sim_time, const std::string& frame);
+    gz::msgs::PointCloudPacked CreateAllRaysMsg(std::chrono::steady_clock::duration sim_time, const std::string& frame);
     gz::msgs::LaserScan CreateLaserScanMsg(std::chrono::steady_clock::duration sim_time, const std::string& frame);
 
     void DestroyLidar();
@@ -113,6 +115,19 @@ private:
         };
     } resultPointCloud{};
 
+    // Every ray of the pattern, including non-hits. Non-hits lie at the maximum range along their ray.
+    struct ResultAllRays
+    {
+        std::vector<char> data{};
+        int32_t pointCount{};
+        static constexpr std::size_t pointSize{sizeof(rgl_vec3f) + sizeof(float) + sizeof(int32_t)};  // Based on rglFields
+        inline static const std::vector<rgl_field_t> rglFields = {
+                RGL_FIELD_XYZ_VEC3_F32,
+                RGL_FIELD_LASER_RETRO_F32,
+                RGL_FIELD_IS_HIT_I32
+        };
+    } resultAllRays{};
+
     struct ResultLaserScan
     {
         std::vector<float> distances{};
@@ -131,6 +146,7 @@ private:
     gz::transport::Node::Publisher pointCloudPublisher;
     gz::transport::Node::Publisher laserScanPublisher;
     gz::transport::Node::Publisher pointCloudWorldPublisher;
+    gz::transport::Node::Publisher allRaysPublisher;
     gz::transport::Node gazeboNode;
 
     std::vector<rgl_node_t> rglNodesUseRays;
@@ -142,6 +158,8 @@ private:
     rgl_node_t rglNodeFormatPointCloudSensor = nullptr;
     rgl_node_t rglNodeFormatPointCloudWorld = nullptr;
     rgl_node_t rglNodeToLidarFrame = nullptr;
+    rgl_node_t rglNodeToLidarFrameAllRays = nullptr;
+    rgl_node_t rglNodeFormatAllRays = nullptr;
 
     std::chrono::steady_clock::duration raytraceIntervalTime;
     std::chrono::steady_clock::duration lastRaytraceTime{0};
@@ -155,6 +173,7 @@ private:
 
     const std::string worldFrameId = "world";
     const std::string worldTopicPostfix = "/world";
+    const std::string allRaysTopicPostfix = "/all_rays";
 };
 
 }  // namespace rgl
