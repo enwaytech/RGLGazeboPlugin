@@ -23,7 +23,7 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
         https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb && \
     dpkg -i /tmp/cuda-keyring.deb && rm /tmp/cuda-keyring.deb && \
     apt-get update && \
-    apt-get install -y --no-install-recommends cuda-nvcc-12-8 cuda-nvml-dev-12-8
+    apt-get install -y --no-install-recommends cuda-nvcc-12-8 cuda-nvml-dev-12-8 cuda-nvtx-12-8
 
 # Copy package manifest
 COPY package.xml src/RGLGazeboPlugin/package.xml
